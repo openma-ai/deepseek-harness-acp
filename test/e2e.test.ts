@@ -2516,3 +2516,124 @@ describe("inclusive session/fork against a local mock model", () => {
         expect(assistantMessages(client.updatesFor(sessionId)).at(-1)?.text).toBe("Source still open");
     }, 180_000);
 });
+
+/**
+ * A Messages stream that reasons only when the request asked for thinking: a
+ * provider returns reasoning content only for a thinking-on request, so the
+ * stream mirrors the request's own effort.
+ */
+function mockThinkingStream(thinking: boolean, path: string | undefined): string {
+    if (!path?.endsWith("/messages")) {
+        return [
+            { id: "acp-test", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", content: "Answer." }, finish_reason: null }] },
+            { id: "acp-test", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+        ].map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n";
+    }
+    const events: Array<Record<string, unknown>> = [
+        { type: "message_start", message: { usage: { input_tokens: 10, output_tokens: 0 } } },
+    ];
+    if (thinking) {
+        events.push(
+            { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } },
+            { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Weighing the options." } },
+            { type: "content_block_stop", index: 0 },
+        );
+    }
+    events.push(
+        { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } },
+        { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "Answer." } },
+        { type: "content_block_stop", index: 1 },
+        { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 3 } },
+        { type: "message_stop" },
+    );
+    return events.map((event) => `event: ${String(event["type"])}\ndata: ${JSON.stringify(event)}\n\n`).join("");
+}
+
+// A reasoning effort picked through the session config option has to reach the
+// next model request, and the model's thinking has to reach the client as
+// agent_thought_chunk (#79).
+describe("reasoning effort through the session config option", () => {
+    let client: AcpTestClient;
+    let sessionRoot: string;
+    let workspace: string;
+    let provider: Server;
+    const modelRequests: Array<{ thinking: unknown; outputConfig: unknown }> = [];
+
+    beforeAll(async () => {
+        sessionRoot = mkdtempSync(join(tmpdir(), "dsh-acp-effort-sessions-"));
+        workspace = mkdtempSync(join(tmpdir(), "dsh-acp-effort-workspace-"));
+        // The deployment default effort is off: only the picked effort can turn
+        // thinking on, so the request proves which effort the agent applied.
+        const harnessHome = join(sessionRoot, "home");
+        mkdirSync(harnessHome, { recursive: true });
+        writeFileSync(
+            join(harnessHome, "cordis.patch.yml"),
+            "- id: llm-deepseek\n  config:\n    reasoningEffort: off\n",
+        );
+        provider = createServer(async (request, response) => {
+            let body = "";
+            for await (const chunk of request) body += String(chunk);
+            response.writeHead(200, { "content-type": "text/event-stream" });
+            if (isTitleRequest(body)) {
+                response.end(mockModelStream("Effort title", request.url));
+                return;
+            }
+            const payload = JSON.parse(body) as Record<string, unknown>;
+            const thinking = payload["thinking"] as { type?: string } | undefined;
+            modelRequests.push({ thinking, outputConfig: payload["output_config"] });
+            response.end(mockThinkingStream(thinking?.type === "enabled", request.url));
+        });
+        await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
+        const address = provider.address();
+        if (address === null || typeof address === "string") throw new Error("missing mock port");
+        client = new AcpTestClient(sessionRoot, workspace, undefined, {
+            DEEPSEEK_BASE_URL: `http://127.0.0.1:${address.port}`,
+        });
+    });
+
+    afterAll(async () => {
+        await client.close();
+        provider.closeAllConnections();
+        await new Promise<void>((resolve) => provider.close(() => resolve()));
+        rmSync(sessionRoot, { recursive: true, force: true });
+        rmSync(workspace, { recursive: true, force: true });
+    });
+
+    it("applies the picked effort to the next model request and forwards thinking", async () => {
+        await client.request("initialize", { protocolVersion: 1 }, 60_000);
+        const created = await client.request("session/new", { cwd: workspace, mcpServers: [] }) as {
+            sessionId: string;
+            configOptions?: Array<Record<string, unknown>>;
+        };
+        const sessionId = created.sessionId;
+        // The deployment default is off, so the option starts there.
+        const effortOption = (created.configOptions ?? []).find((option) => option["id"] === "effort");
+        expect(effortOption).toMatchObject({ type: "select", category: "thought_level", currentValue: "off" });
+
+        const applied = await client.request("session/set_config_option", {
+            sessionId,
+            configId: "effort",
+            value: "high",
+        }) as { configOptions: Array<Record<string, unknown>> };
+        expect(applied.configOptions.find((option) => option["id"] === "effort")).toMatchObject({ currentValue: "high" });
+
+        modelRequests.length = 0;
+        await expect(client.request("session/prompt", {
+            sessionId,
+            prompt: [{ type: "text", text: "Think it through." }],
+        }, 60_000)).resolves.toMatchObject({ stopReason: "end_turn" });
+
+        // The picked effort is on the model request the next step made.
+        expect(modelRequests.length).toBeGreaterThan(0);
+        expect(modelRequests[modelRequests.length - 1]).toMatchObject({
+            thinking: { type: "enabled" },
+            outputConfig: { effort: "high" },
+        });
+
+        // And the model's thinking reaches the client as agent_thought_chunk.
+        const thoughts = client.updatesFor(sessionId)
+            .filter((update) => update["sessionUpdate"] === "agent_thought_chunk")
+            .map((update) => (update["content"] as { text?: string } | undefined)?.text ?? "");
+        expect(thoughts.join("")).toContain("Weighing the options.");
+    }, 90_000);
+});

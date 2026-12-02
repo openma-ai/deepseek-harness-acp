@@ -180,10 +180,13 @@ export interface BridgeHarness {
     sandboxModes: readonly SandboxMode[];
     /**
      * `installModelSelection` from `@deepseek-ai/dsh-agent` (optional seam):
-     * couples one mutable selection to the agent's prompt assembly so
-     * provider/model/reasoning-effort switches apply on the next step without
-     * recreating the agent. Older hosts may not export it; the bridge then
-     * hides the effort option and keeps resume-based model switching only.
+     * installs the model-switch notice listener in the agent's scope. Older
+     * hosts may not export it; the bridge then keeps resume-based model
+     * switching only.
+     *
+     * Since dsh v0.2.1-alpha.4 the listener carries no selection: the agent
+     * owns the durable one (`agent.model`), so the second argument is only
+     * read by hosts that predate that seam.
      */
     installModelSelection?: (agentCtx: unknown, selection: ModelSelectionRef) => () => void;
     /**
@@ -297,7 +300,27 @@ export interface ModelSelectionValue {
     reasoningEffort?: string;
 }
 
-/** Mutable selection snapshotted by prompt assembly (dsh-agent model-selection seam). */
+/**
+ * The agent-owned model selection (`agent.model` in `@deepseek-ai/dsh-agent`).
+ *
+ * The agent owns the durable selection: `select()` records the choice the
+ * next model step prepares with, and `current()` reads it back. Since dsh
+ * v0.2.1-alpha.4 `installModelSelection` only installs the switch-notice
+ * listener, so a selection written into a bridge-local ref alone never
+ * reaches the model request.
+ */
+export interface AgentModelSeam {
+    current(): ModelSelectionValue | undefined;
+    select(selection: ModelSelectionValue): void;
+}
+
+/**
+ * The bridge's view of one live agent's model selection.
+ *
+ * Writes are recorded on the agent (see {@link AgentModelSeam}) and mirrored
+ * here so the ACP layer reads back the selection it applied. Hosts whose
+ * agent predates that seam keep the local snapshot.
+ */
 export interface ModelSelectionRef {
     current: ModelSelectionValue | undefined;
     assembled: ModelSelectionValue | undefined;
@@ -964,20 +987,41 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
     };
 
     /**
-     * Install (once per live agent) the mutable selection prompt assembly
-     * snapshots. Reads fall back to the logged header, then the session's
+     * The agent-owned model selection, when the host's agent provides one.
+     *
+     * The agent owns the durable selection: a step's preparation snapshots
+     * `agent.model.current()`, so a choice recorded with `select()` is the
+     * one the next model request carries. Hosts whose agent predates the
+     * seam have no such surface and keep the bridge-local snapshot.
+     */
+    const agentModel = (record: SessionRecord): AgentModelSeam | undefined => {
+        const model = (record.agent as unknown as { model?: AgentModelSeam }).model;
+        if (model === undefined) return undefined;
+        if (typeof model.current !== "function" || typeof model.select !== "function") return undefined;
+        return model;
+    };
+
+    /**
+     * Install (once per live agent) the model-switch notice listener, and
+     * mirror the agent-owned selection for the ACP layer. Reads prefer the
+     * agent's recorded selection, then the logged header, then the session's
      * route composed with the product-default reasoning effort (the Web UI
      * saved selection), so an untouched session runs exactly what the other
      * dsh entry points (web, headless) would run.
      */
     const ensureSelection = (record: SessionRecord): ModelSelectionRef | undefined => {
         const install = harness.installModelSelection;
-        if (install === undefined) return undefined;
+        const agent = agentModel(record);
+        if (install === undefined && agent === undefined) return undefined;
         if (record.selection !== undefined) return record.selection;
         let picked: ModelSelectionValue | undefined;
         const selection: ModelSelectionRef = {
             get current(): ModelSelectionValue | undefined {
                 if (picked !== undefined) return picked;
+                // The agent's recorded selection is authoritative for the
+                // route: it is what the next step prepares with.
+                const recorded = agent?.current();
+                if (recorded !== undefined) return recorded;
                 const logged = loggedConfig(record);
                 if (logged !== undefined) return logged;
                 const { provider, model } = routeOf(record);
@@ -994,11 +1038,21 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
             },
             set current(next: ModelSelectionValue | undefined) {
                 picked = next;
+                // Record the choice on the agent: the next step's preparation
+                // snapshots `agent.model.current()`, so a reasoning effort
+                // picked here reaches the model request. A local write alone
+                // is dropped by dsh-agent since v0.2.1-alpha.4.
+                if (next === undefined || agent === undefined) return;
+                try {
+                    agent.select(next);
+                } catch (error: unknown) {
+                    logWarn(`model selection failed: ${String(error)}`);
+                }
             },
             assembled: undefined,
         };
         try {
-            install((record.agent as unknown as { ctx: unknown }).ctx, selection);
+            if (install !== undefined) install((record.agent as unknown as { ctx: unknown }).ctx, selection);
         } catch (error: unknown) {
             logWarn(`installModelSelection failed: ${String(error)}`);
             return undefined;
@@ -3318,13 +3372,21 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
                         if (selection === undefined || route.provider === undefined || route.model === undefined) {
                             throw invalidParams("reasoning effort switching is unavailable on this host");
                         }
-                        // Snapshotted at the next step's prompt assembly; a
-                        // running turn keeps its captured selection.
+                        // Recorded on the agent, so the next step's
+                        // preparation snapshots it; a running turn keeps its
+                        // captured selection.
                         selection.current = {
                             provider: route.provider,
                             model: route.model,
                             reasoningEffort: value,
                         };
+                        // A pick that only lives in the bridge's mirror never
+                        // reaches the model request: report that instead of
+                        // echoing a choice the session does not run with.
+                        const agent = agentModel(record);
+                        if (agent !== undefined && agent.current()?.reasoningEffort !== value) {
+                            throw internalError(`the reasoning effort "${value}" could not be applied to this session`);
+                        }
                         record.effort = value;
                         await saveDefaultSelection(record);
                         break;
