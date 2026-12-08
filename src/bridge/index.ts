@@ -332,7 +332,7 @@ interface SessionRecord {
     agent: Agent;
     dispose: () => Promise<void>;
     projection: SessionProjection;
-    modeId: SandboxMode;
+    modeId: string;
     /** Selected model; undefined = the composition's default route. */
     model: string | undefined;
     /** Selected provider route; undefined = the configured default. */
@@ -1382,7 +1382,7 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
         // so the advertised state matches what is enforced.
         {
             const storedMode = currentPermission(record);
-            if (storedMode !== undefined) record.modeId = storedMode as SandboxMode;
+            if (storedMode !== undefined) record.modeId = storedMode;
             for (let index = events.length - 1; index >= 0; index -= 1) {
                 const event = events[index] as unknown as { type?: string; data?: { policy?: string } };
                 if (event?.type === "approval/policy") {
@@ -1859,7 +1859,7 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
                 "selection",
             );
             setApprovalPolicy(record, bundledApproval);
-            record.modeId = permission.resolve(modeId).sandbox;
+            record.modeId = modeId;
             notify(sessionId, { sessionUpdate: "current_mode_update", currentModeId: modeId });
             return;
         }
@@ -2168,7 +2168,7 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
             }
         }
         if (storedMode !== undefined && storedMode !== record.modeId) {
-            record.modeId = storedMode as SandboxMode;
+            record.modeId = storedMode;
             notify(sessionId, {
                 sessionUpdate: "current_mode_update",
                 currentModeId: record.modeId,
