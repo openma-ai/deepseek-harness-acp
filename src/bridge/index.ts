@@ -1821,7 +1821,8 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
 
     /** Match model selection: a successful preset switch becomes the default for future sessions. */
     const saveDefaultPermission = async (modeId: string): Promise<void> => {
-        if (!permissionService().names.includes(modeId)) return;
+        // Auto is registered after the permission service validates its startup default.
+        if (modeId === "auto" || !permissionService().names.includes(modeId)) return;
         try {
             const settings = ctx.get("settings");
             if (settings !== undefined) {
