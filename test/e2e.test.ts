@@ -508,7 +508,11 @@ describe("dsh-acp Host-owned defaults", () => {
             "export function apply(ctx) { ctx.llm.registerAdapter(['acme'], new AcmeAdapter()) }",
         ].join("\n"));
 
-        const client = new AcpTestClient(sessionRoot, workspace, undefined, undefined, ["--bundle", bundle]);
+        // The credential gate follows the current provider route, so the
+        // route this test switches to needs its own key.
+        const client = new AcpTestClient(sessionRoot, workspace, undefined, {
+            ACME_API_KEY: "sk-test-e2e-not-a-real-key",
+        }, ["--bundle", bundle]);
         clients.push(client);
         await client.request("initialize", { protocolVersion: 1 }, 60_000);
 

@@ -27,7 +27,7 @@ interface FakeAgent {
     whenIdle: () => Promise<void>;
 }
 
-function fakeAgent(id: string, cwd: string): FakeAgent {
+function fakeAgent(id: string, cwd: string, idle?: () => Promise<void>): FakeAgent {
     return {
         id,
         session: { id, header: { id, cwd }, snapshotEvents: () => [] },
@@ -36,7 +36,7 @@ function fakeAgent(id: string, cwd: string): FakeAgent {
         cancel: vi.fn(),
         followup: vi.fn(),
         steer: vi.fn(),
-        whenIdle: () => new Promise<void>(() => {}),
+        whenIdle: idle ?? (() => new Promise<void>(() => {})),
     };
 }
 
@@ -155,6 +155,14 @@ interface BootOptions {
     inputModalities?: readonly string[];
     attachments?: boolean;
     imageConsumer?: unknown;
+    /**
+     * The composition's default model selection (the dsh profile's
+     * `agent-default-model`): the route a session uses when the adapter
+     * config names no provider.
+     */
+    defaultSelection?: { provider?: string; model?: string };
+    /** Let the fake agent settle `whenIdle`, so a prompt turn can finish. */
+    idleResolves?: boolean;
 }
 
 async function boot(options: BootOptions = {}) {
@@ -165,7 +173,11 @@ async function boot(options: BootOptions = {}) {
     const createdAgents: FakeAgent[] = [];
     const agents = {
         create: vi.fn(async (opts: { sessionId: string; meta?: { cwd?: string }; setup?: (c: unknown) => Promise<void> }) => {
-            const agent = fakeAgent(String(opts.sessionId), opts.meta?.cwd ?? "/ws");
+            const agent = fakeAgent(
+                String(opts.sessionId),
+                opts.meta?.cwd ?? "/ws",
+                options.idleResolves === true ? async () => {} : undefined,
+            );
             createdAgents.push(agent);
             if (opts.setup !== undefined) await opts.setup({});
             return { agent, dispose: async () => {} };
@@ -194,7 +206,10 @@ async function boot(options: BootOptions = {}) {
         ctx.provide("acpImageConsumer", {});
         ctx.set("acpImageConsumer", options.imageConsumer);
     }
-    ctx.set("agentDefaultModel", { currentSelection: () => ({}), saveSelection: async () => {} });
+    ctx.set("agentDefaultModel", {
+        currentSelection: () => options.defaultSelection ?? {},
+        saveSelection: async () => {},
+    });
     ctx.set("sessionPersistence", {});
     ctx.set("approval", {});
     ctx.set("permissionPresets", {
@@ -643,6 +658,123 @@ describe("authenticate paths", () => {
             const error = response["error"] as { code: number; message?: string };
             expect(error.code).toBe(-32000);
             expect(error.message).toMatch(/URL elicitation/);
+        } finally {
+            await ctx.fiber.dispose();
+        }
+    });
+});
+
+/**
+ * #82: the credential gate follows the *current provider route*. With no
+ * adapter `provider` configured, that route is the composition's default
+ * model selection — the dsh profile's `agent-default-model` — not the
+ * unscoped DeepSeek key.
+ */
+describe("credential gate on the resolved default route (#82)", () => {
+    const ROUTE = "custom-route";
+    const ROUTE_KEY = "CUSTOM_ROUTE_API_KEY";
+
+    /** A host whose profile names a custom route, with no adapter `provider`. */
+    async function bootRoute() {
+        return boot({
+            providers: [
+                { id: ROUTE, name: "Custom Route" },
+                { id: "deepseek-official", name: "DeepSeek" },
+            ],
+            defaultSelection: { provider: ROUTE, model: "custom-model" },
+            idleResolves: true,
+        });
+    }
+
+    it("opens a session and a model turn on the default route's own credential", async () => {
+        const { ctx, client, creds, createdAgents } = await bootRoute();
+        creds.values.set(ROUTE_KEY, { value: "sk-custom", source: "file" });
+        try {
+            const status = client.waitFor(
+                (m) =>
+                    m["method"] === AUTH_STATUS_UPDATE &&
+                    JSON.stringify(m["params"]).includes(ROUTE),
+            );
+            await client.request("initialize", { protocolVersion: 1 });
+            // The route reads as authenticated ...
+            expect((await status)["params"]).toMatchObject({
+                authStatus: { kind: "authenticated", providers: [{ providerId: ROUTE, kind: "api_key" }] },
+            });
+            // ... so the gate must let the session through.
+            const created = await client.request("session/new", { cwd: "/ws", mcpServers: [] });
+            expect(created["error"]).toBeUndefined();
+            const sessionId = (created["result"] as { sessionId: string }).sessionId;
+            const prompted = await client.request("session/prompt", {
+                sessionId,
+                prompt: [{ type: "text", text: "hello" }],
+            });
+            expect(prompted["error"]).toBeUndefined();
+            expect(createdAgents[0]?.followup).toHaveBeenCalledTimes(1);
+        } finally {
+            await ctx.fiber.dispose();
+        }
+    });
+
+    it("answers a missing route credential with auth_required advertising that route", async () => {
+        const { ctx, client } = await bootRoute();
+        try {
+            await client.request("initialize", { protocolVersion: 1 });
+            const created = await client.request("session/new", { cwd: "/ws", mcpServers: [] });
+            const error = created["error"] as { code: number; data?: { authMethods?: { id: string }[] } };
+            expect(error.code).toBe(-32000);
+            expect(error.data?.authMethods?.map((method) => method.id)).toContain(`api-key:${ROUTE}`);
+        } finally {
+            await ctx.fiber.dispose();
+        }
+    });
+
+    it("gates a model turn on the route's credential too", async () => {
+        const { ctx, client, creds, createdAgents } = await bootRoute();
+        creds.values.set(ROUTE_KEY, { value: "sk-custom", source: "file" });
+        try {
+            await client.request("initialize", { protocolVersion: 1 });
+            const created = await client.request("session/new", { cwd: "/ws", mcpServers: [] });
+            const sessionId = (created["result"] as { sessionId: string }).sessionId;
+            // The route's key is gone by the time the turn runs.
+            creds.values.delete(ROUTE_KEY);
+            const prompted = await client.request("session/prompt", {
+                sessionId,
+                prompt: [{ type: "text", text: "hello" }],
+            });
+            const error = prompted["error"] as { code: number; data?: { authMethods?: { id: string }[] } };
+            expect(error.code).toBe(-32000);
+            expect(error.data?.authMethods?.map((method) => method.id)).toContain(`api-key:${ROUTE}`);
+            expect(createdAgents[0]?.followup).not.toHaveBeenCalled();
+        } finally {
+            await ctx.fiber.dispose();
+        }
+    });
+
+    it("opens the next session after the route key was stored through authenticate", async () => {
+        const { ctx, client, creds } = await bootRoute();
+        try {
+            await client.request("initialize", { protocolVersion: 1 });
+            const authenticated = await client.request("authenticate", {
+                methodId: `api-key:${ROUTE}`,
+                _meta: { "api-key": { apiKey: "sk-secret" } },
+            });
+            expect(authenticated["result"]).toEqual({});
+            expect(creds.values.get(ROUTE_KEY)?.value).toBe("sk-secret");
+            const created = await client.request("session/new", { cwd: "/ws", mcpServers: [] });
+            expect(created["error"]).toBeUndefined();
+            expect((created["result"] as { sessionId?: string }).sessionId).toBeTruthy();
+        } finally {
+            await ctx.fiber.dispose();
+        }
+    });
+
+    it("does not let another route's key unlock the default route", async () => {
+        const { ctx, client, creds } = await bootRoute();
+        creds.values.set("DEEPSEEK_API_KEY", { value: "sk-deep", source: "file" });
+        try {
+            await client.request("initialize", { protocolVersion: 1 });
+            const created = await client.request("session/new", { cwd: "/ws", mcpServers: [] });
+            expect((created["error"] as { code?: number })?.code).toBe(-32000);
         } finally {
             await ctx.fiber.dispose();
         }
