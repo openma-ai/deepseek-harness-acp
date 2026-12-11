@@ -1023,7 +1023,7 @@ export class SessionProjection {
                 messageId: key,
                 _meta: completionMeta,
             } as SessionUpdate);
-        } else {
+        } else if (this.streamedText.has(key)) {
             // ACP has standard message identity but no message-complete update.
             // A metadata-only empty chunk closes the step without duplicating
             // streamed text; clients that do not understand the metadata see

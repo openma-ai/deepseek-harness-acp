@@ -270,6 +270,15 @@ describe("SessionProjection streaming", () => {
         ]);
     });
 
+    it("does not emit a message boundary for a tool-only step", () => {
+        const p = new SessionProjection();
+        expect(p.onEvent(event("assistant/message", {
+            turn: 1,
+            step: 0,
+            message: { content: [{ type: "tool-call", id: "call-1", name: "bash" }] },
+        }))).toEqual([]);
+    });
+
     it("falls back to the assembled message when no deltas streamed", () => {
         const p = new SessionProjection();
         const updates = p.onEvent(
