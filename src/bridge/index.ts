@@ -1188,6 +1188,12 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
 
     const requireCredential = async (provider?: string): Promise<void> => {
         const route = provider ?? defaultProvider();
+        if (route === "deepseek-account") {
+            const account = ctx.get("deepseekAccount") as {
+                resolveToken?: (url: string) => Promise<string | undefined>;
+            } | undefined;
+            if (await account?.resolveToken?.("https://api.deepseek.com") !== undefined) return;
+        }
         // Preserve the existing default credential behavior for non-subscription routes.
         if (await credentialPresent(provider)) return;
         // Only accept a subscription when its provider is registered in this host.
