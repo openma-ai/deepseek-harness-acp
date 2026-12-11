@@ -1187,9 +1187,14 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
     };
 
     const requireCredential = async (provider?: string): Promise<void> => {
+        // The gate follows the *resolved* route: an unset adapter `provider`
+        // means the composition's default model route (the dsh profile's
+        // `agent-default-model`), not the unscoped DeepSeek key — the README
+        // states "the credential gate is the current provider route", and a
+        // DeepSeek key must not unlock another route. With no route known at
+        // all the unscoped DEEPSEEK_API_KEY check stays.
         const route = provider ?? defaultProvider();
-        // Preserve the existing default credential behavior for non-subscription routes.
-        if (await credentialPresent(provider)) return;
+        if (await credentialPresent(route)) return;
         // Only accept a subscription when its provider is registered in this host.
         const routes = await listProviderRoutes();
         if (route && routes.some((entry) => entry.id === route) &&
@@ -2809,8 +2814,13 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
                 const submitted = apiKeyFromAuthenticate(params);
                 const provider =
                     submitted.provider ?? providerFromAuthMethodId(params.methodId) ?? config.provider;
+                // The route this connection will use: an unset adapter
+                // `provider` means the composition's default model route, so
+                // the credential lands where the session gate reads it — the
+                // check below must not fall back to the unscoped DeepSeek key.
+                const route = provider ?? defaultProvider();
                 if (submitted.key) {
-                    await saveCredential(provider, submitted.key);
+                    await saveCredential(route, submitted.key);
                     await publishAuthStatus();
                     return;
                 }
@@ -2824,7 +2834,7 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
                         "terminal login runs out of band: the client runs the advertised `dsh-acp login` command itself — run it, then retry authenticate or session/new",
                     );
                 }
-                if (await credentialPresent(provider)) {
+                if (await credentialPresent(route)) {
                     await publishAuthStatus();
                     return;
                 }
@@ -2836,7 +2846,7 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
                     clientSupportsUrlElicitation(clientAuthCapabilities) &&
                     shouldOfferLocalAuthPage(bridgeEnv)
                 ) {
-                    await runBridgeBrowserLogin(provider);
+                    await runBridgeBrowserLogin(route);
                     await publishAuthStatus();
                     return;
                 }
@@ -2845,7 +2855,7 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
                         "browser login needs a client that supports URL elicitation: supply the key with authenticate `_meta[\"api-key\"].apiKey`, a gateway, or the terminal login method",
                     );
                 }
-                await requireCredential(provider);
+                await requireCredential(route);
             },
 
             async logout(params: LogoutRequest): Promise<void> {

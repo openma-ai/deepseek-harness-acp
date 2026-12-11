@@ -324,7 +324,12 @@ are pushed to the client as `_auth/status_update` whenever they change.
 
 The credential gate is the **current provider route**. An Anthropic-only
 store is enough for an Anthropic session; a DeepSeek key does not unlock
-another provider.
+another provider. The route is the adapter's `provider` when it is set, else
+the composition's default model selection — so a profile whose
+`agent-default-model` names a custom route gates on that route even when the
+adapter names no provider. A custom route's credential name follows its route
+id (`custom-route` → `CUSTOM_ROUTE_API_KEY`), which is what a custom route's
+`apiKeyEnv` should name.
 
 ## Features
 
