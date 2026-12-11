@@ -1364,14 +1364,18 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
             logTitle: restored.title ?? foldSessionTitle(events)?.title,
         });
         projection.title = title;
+        // A restored session keeps the route of its last request. The process
+        // default is only for a log that has never called a model.
+        const route = lastRequestRoute(events as readonly ForkLogEvent[]);
         const record = registerRecord(
             sessionId,
             handle.agent,
             () => handle.dispose(),
-            config.model,
+            route.model ?? config.model,
             config.permissionMode ?? "workspace-write",
             projection,
         );
+        if (route.provider !== undefined) record.provider = route.provider;
         if (presetId !== undefined) record.preset = presetId;
         applyAdditionalDirectories(
             record,
