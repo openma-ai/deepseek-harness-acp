@@ -370,13 +370,13 @@ describe("authenticate paths", () => {
             const good = await boot({ provider: "codex", providers: [{ id: "codex" }] });
             try {
                 await good.client.request("initialize", { protocolVersion: 1 });
-                const response = await good.client.request("session/new", { cwd: "/ws", mcpServers: [] });
-                expect((response["result"] as { sessionId?: string })?.sessionId).toBeTruthy();
+                const response = await good.client.request("authenticate", { methodId: "api-key:codex" });
+                expect(response["error"]).toBeUndefined();
             } finally { await good.ctx.fiber.dispose(); }
             const missing = await boot({ provider: "codex", providers: [] });
             try {
                 await missing.client.request("initialize", { protocolVersion: 1 });
-                const response = await missing.client.request("session/new", { cwd: "/ws", mcpServers: [] });
+                const response = await missing.client.request("authenticate", { methodId: "api-key:codex" });
                 expect((response["error"] as { code?: number })?.code).toBe(-32000);
             } finally { await missing.ctx.fiber.dispose(); }
         } finally {
@@ -384,11 +384,28 @@ describe("authenticate paths", () => {
             await rm(home, { recursive: true, force: true });
         }
     });
-    it("rejects session/new with -32000 carrying data.authMethods when nothing is stored", async () => {
-        const { ctx, client } = await boot({ providers: [{ id: "deepseek-official" }] });
+    it("lets DSH receive the prompt and maps its missing credential error to auth_required", async () => {
+        const { ctx, client, createdAgents } = await boot({ providers: [{ id: "deepseek-official" }] });
         try {
             await client.request("initialize", { protocolVersion: 1, clientCapabilities: CAPS_EVERYTHING });
-            const response = await client.request("session/new", { cwd: "/ws", mcpServers: [] });
+            const created = await client.request("session/new", { cwd: "/ws", mcpServers: [] });
+            expect(created["error"]).toBeUndefined();
+            const sessionId = (created["result"] as { sessionId: string }).sessionId;
+            const prompt = client.request("session/prompt", {
+                sessionId, prompt: [{ type: "text", text: "hello" }],
+            });
+            const agent = createdAgents[0]!;
+            await client.waitFor(() => agent.followup.mock.calls.length === 1);
+            ctx.emit("agent/inbox/claimed", {
+                agent, message: agent.followup.mock.calls[0]![0], turn: 1,
+            } as never);
+            ctx.emit("session/event", agent.session as never, {
+                type: "turn/end",
+                data: { turn: 1, reason: { kind: "error", error: {
+                    code: "MISSING_CREDENTIAL", message: "Configure this provider",
+                } } },
+            } as never);
+            const response = await prompt;
             const error = response["error"] as { code: number; data?: { authMethods?: { id: string }[] } };
             expect(error.code).toBe(-32000);
             expect(error.data?.authMethods?.map((method) => method.id)).toEqual([

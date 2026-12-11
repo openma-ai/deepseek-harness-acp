@@ -2630,7 +2630,9 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
                     // A provider auth failure is auth_required (-32000) with
                     // the advertised methods, not a bare internal error —
                     // the client needs it to open its auth UI (issue #160).
-                    inflight.reject(looksLikeAuthFailure(detail) ? authError(detail) : internalError(detail));
+                    const authFailure = event.data.reason.error.code === "MISSING_CREDENTIAL"
+                        || looksLikeAuthFailure(detail);
+                    inflight.reject(authFailure ? authError(detail) : internalError(detail));
                 }
             }
         }
@@ -2888,8 +2890,6 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
                     logDebug(`session/new ${name}: ${(now - checkpoint).toFixed(1)}ms (+${(now - started).toFixed(1)}ms)`);
                     checkpoint = now;
                 };
-                await requireCredential(config.provider);
-                mark("credential");
                 validateCwd(params.cwd);
                 const additionalDirectories = validateAdditionalDirectories(
                     params.additionalDirectories,
@@ -2947,7 +2947,6 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
 
             async loadSession(params: LoadSessionRequest): Promise<LoadSessionResponse> {
                 assertOpen();
-                await requireCredential(config.provider);
                 validateCwd(params.cwd);
                 const additionalDirectories = validateAdditionalDirectories(
                     params.additionalDirectories,
@@ -2971,7 +2970,6 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
 
             async unstable_forkSession(params: ForkSessionRequest): Promise<ForkSessionResponse> {
                 assertOpen();
-                await requireCredential(config.provider);
                 validateCwd(params.cwd);
                 const requestedDirectories = validateAdditionalDirectories(
                     params.additionalDirectories,
@@ -3052,7 +3050,6 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
 
             async resumeSession(params: ResumeSessionRequest): Promise<ResumeSessionResponse> {
                 assertOpen();
-                await requireCredential(config.provider);
                 validateCwd(params.cwd);
                 const additionalDirectories = validateAdditionalDirectories(
                     params.additionalDirectories,
@@ -3145,7 +3142,6 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
                     throw error;
                 }
                 if (converted.blocks.length === 0) throw invalidParams("empty prompt");
-                await requireCredential(record.provider ?? config.provider);
                 assertOpen();
                 if (agents.get(record.agent.id) !== record.agent) {
                     throw internalError("steering failed: the agent was disposed outside the bridge");
@@ -3222,7 +3218,6 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
                 // harness's next-step inbox without disturbing the active
                 // request or its projection window.
                 if (record.inflight !== undefined) {
-                    await requireCredential(record.provider ?? config.provider);
                     if (agents.get(record.agent.id) !== record.agent) {
                         throw internalError("prompt was not steered: the agent was disposed outside the bridge");
                     }
@@ -3279,10 +3274,6 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
                     }
                 }
 
-                // Gate model turns (not slash commands) on a usable credential
-                // for the session's current provider route.
-                await requireCredential(record.provider ?? config.provider);
-
                 // Never drive a retired agent: an agent-loop reload disposes
                 // agents while bridge records survive.
                 if (agents.get(record.agent.id) !== record.agent) {
@@ -3296,7 +3287,7 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
                     source: { kind: "user" },
                 });
 
-                // Prompt conversion and credential lookup can yield. A second
+                // Prompt conversion and model reconciliation can yield. A second
                 // request may have won the turn slot while this one awaited;
                 // re-check immediately before admission so it becomes steer
                 // instead of overwriting the active inflight record.

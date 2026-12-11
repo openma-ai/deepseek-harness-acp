@@ -1912,10 +1912,9 @@ describe("ACP authentication (Agent Auth + logout)", () => {
         for (const dir of [sessionRoot, workspace, home]) rmSync(dir, { recursive: true, force: true });
     });
 
-    it("refuses session/new without a credential via auth_required", async () => {
-        await expect(client.request("session/new", { cwd: workspace, mcpServers: [] })).rejects.toMatchObject({
-            message: expect.stringMatching(/Authentication required/i),
-            code: -32000,
+    it("allows session/new before model credentials are configured", async () => {
+        await expect(client.request("session/new", { cwd: workspace, mcpServers: [] })).resolves.toMatchObject({
+            sessionId: expect.any(String),
         });
     }, 60_000);
 
@@ -1926,7 +1925,7 @@ describe("ACP authentication (Agent Auth + logout)", () => {
         });
     }, 60_000);
 
-    it("accepts authenticate with an API key in _meta and then allows session/new", async () => {
+    it("stores the submitted API key and requires it for prompts after logout", async () => {
         await expect(client.request("authenticate", {
             methodId: "api-key",
             _meta: { "api-key": { apiKey: "sk-test-abcdef1234567890" } },
@@ -1939,7 +1938,14 @@ describe("ACP authentication (Agent Auth + logout)", () => {
         expect(created["sessionId"]).toBeTruthy();
 
         await expect(client.request("logout", {})).resolves.toEqual({});
-        await expect(client.request("session/new", { cwd: workspace, mcpServers: [] })).rejects.toMatchObject({
+        const signedOut = (await client.request("session/new", {
+            cwd: workspace, mcpServers: [],
+        })) as { sessionId: string };
+        expect(signedOut.sessionId).toBeTruthy();
+        await expect(client.request("session/prompt", {
+            sessionId: signedOut.sessionId,
+            prompt: [{ type: "text", text: "Hello" }],
+        })).rejects.toMatchObject({
             code: -32000,
         });
     }, 120_000);

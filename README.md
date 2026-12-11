@@ -298,8 +298,9 @@ declared it can use.
    `clientCapabilities.auth._meta.gateway === true`. The client sends
    `_meta.gateway` `{ baseUrl, headers, providerName? }`.
 
-The adapter writes credentials to the harness store. Missing credentials
-fail `session/new` and `session/prompt` with `auth_required` (`-32000`)
+The adapter writes credentials to the harness store. DSH checks the configured
+route credentials when it makes a model request. Missing credentials reported
+by DSH fail `session/prompt` with `auth_required` (`-32000`)
 carrying `data.authMethods` — the same advertised list — so the client can
 open its auth UI from any failure. Typing a native auth command
 (`/login`, `/logout`) gets a plain "isn't available in this environment"
@@ -322,7 +323,7 @@ are pushed to the client as `_auth/status_update` whenever they change.
    the matching `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` for those routes) in
    the environment that launches the agent.
 
-The credential gate is the **current provider route**. An Anthropic-only
+DSH authenticates model requests using the **current provider route**. An Anthropic-only
 store is enough for an Anthropic session; a DeepSeek key does not unlock
 another provider.
 
