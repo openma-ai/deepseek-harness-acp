@@ -2430,7 +2430,7 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
         agent: Agent,
         dispose: () => Promise<void>,
         model: string | undefined,
-        modeId: SandboxMode,
+        modeId: string,
         projection?: SessionProjection,
     ): SessionRecord => {
         const record: SessionRecord = {
@@ -2919,7 +2919,7 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
                     handle.agent,
                     () => handle.dispose(),
                     config.model,
-                    config.permissionMode ?? (permissionService().defaultPreset as SandboxMode),
+                    config.permissionMode ?? permissionService().defaultPreset,
                 );
                 if (presetId !== undefined) record.preset = presetId;
                 setMultiRootScope(String(sessionId), additionalDirectories);
@@ -3026,7 +3026,7 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
                     handle.agent,
                     () => handle.dispose(),
                     model,
-                    config.permissionMode ?? (permissionService().defaultPreset as SandboxMode),
+                    config.permissionMode ?? permissionService().defaultPreset,
                 );
                 if (provider !== undefined) record.provider = provider;
                 if (presetId !== undefined) record.preset = presetId;

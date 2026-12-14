@@ -53,6 +53,7 @@ async function startBridge(options: {
     predecessorTitle?: string;
     logTitle?: string;
     headerCount?: number;
+    updateSettings?: ReturnType<typeof vi.fn>;
 }): Promise<{
     request(method: string, params: Record<string, unknown>): Promise<{ response: Outbound; notifications: Outbound[] }>;
     resume: ReturnType<typeof vi.fn>;
@@ -93,6 +94,7 @@ async function startBridge(options: {
     const cache = fakeTitleCache(options.cacheTitle, options.predecessorTitle);
 
     const ctx = new Context();
+    let selectedMode: string | undefined;
     const services: Record<string, unknown> = {
         agents: { resume },
         credentials: { resolve: async () => "test-key" },
@@ -108,11 +110,11 @@ async function startBridge(options: {
         sessionPersistence: { list: async () => headers },
         approval: { setPolicy: () => undefined },
         permissionPresets: {
-            names: [],
+            names: ["workspace-write", "auto"],
             defaultPreset: "workspace-write",
-            resolve: (name: string) => ({ sandbox: name, approval: "ask", name, description: "" }),
-            current: () => undefined,
-            apply: () => undefined,
+            resolve: (name: string) => ({ sandbox: name === "auto" ? "danger-full-access" : name, approval: "ask", name, description: "" }),
+            current: () => selectedMode,
+            apply: (_session: unknown, name: string) => { selectedMode = name; },
         },
         commands: { list: () => [], execute: async () => ({}) },
         agentPresets: {
@@ -129,6 +131,7 @@ async function startBridge(options: {
     }
     // `sessionProjectionCache` is optional at runtime, so it is not in inject.
     ctx.provide("sessionProjectionCache", cache);
+    if (options.updateSettings) ctx.provide("settings", { update: options.updateSettings });
 
     const input = new TransformStream();
     const output = new TransformStream();
@@ -274,4 +277,29 @@ describe("session title bridge paths", () => {
             await started.dispose();
         }
     });
+});
+
+it("reports Auto by preset ID without saving it as the startup default", async () => {
+    const updateSettings = vi.fn();
+    const started = await startBridge({ updateSettings });
+    const session = { sessionId: SESSION_ID, cwd: WORKSPACE, mcpServers: [] };
+    try {
+        expect((await started.request("session/resume", session)).response.error).toBeUndefined();
+        const select = (value: string) => started.request("session/set_config_option", {
+            sessionId: SESSION_ID, configId: "mode", value,
+        });
+        const { response } = await select("auto");
+        expect(response.error).toBeUndefined();
+        const auto = expect.arrayContaining([expect.objectContaining({ id: "mode", currentValue: "auto" })]);
+        expect(response.result?.["configOptions"]).toEqual(auto);
+        expect(updateSettings).not.toHaveBeenCalled();
+
+        const resumed = await started.request("session/resume", session);
+        expect(resumed.response.result).toMatchObject({ modes: { currentModeId: "auto" }, configOptions: auto });
+
+        expect((await select("workspace-write")).response.error).toBeUndefined();
+        expect(updateSettings).toHaveBeenCalledExactlyOnceWith("permission", { defaultPreset: "workspace-write" });
+    } finally {
+        await started.dispose();
+    }
 });
