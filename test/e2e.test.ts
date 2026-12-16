@@ -964,7 +964,8 @@ describe("subagent session origin", () => {
                         const childOutput = notes.findIndex(n => n["sessionId"] === childId &&
                             (n["update"] as Record<string, unknown>)["sessionUpdate"] === "agent_message_chunk");
                         const outgoing = notes.find(n => n["sessionId"] === childId &&
-                            (n["update"] as Record<string, unknown>)["sessionUpdate"] === "session_message");
+                            (n["update"] as Record<string, unknown>)["sessionUpdate"] === "session_message" &&
+                            (n["update"] as Record<string, unknown>)["senderSessionId"] === childId);
                         const incoming = notes.filter(n => n["sessionId"] === sessionId &&
                             (n["update"] as Record<string, unknown>)["sessionUpdate"] === "session_message" &&
                             (n["update"] as Record<string, unknown>)["senderSessionId"] === childId)
@@ -980,9 +981,11 @@ describe("subagent session origin", () => {
                         // sides exactly like the assertions below and wait for
                         // the link instead of racing it.
                         const received = Object.assign({}, ...incoming);
+                        const outgoingId = (outgoing["update"] as Record<string, unknown>)["messageId"];
                         const linked = Object.assign({}, ...notes
                             .filter(n => n["sessionId"] === childId &&
-                                (n["update"] as Record<string, unknown>)["sessionUpdate"] === "session_message")
+                                (n["update"] as Record<string, unknown>)["sessionUpdate"] === "session_message" &&
+                                (n["update"] as Record<string, unknown>)["messageId"] === outgoingId)
                             .map(n => n["update"] as Record<string, unknown>));
                         const link = linked["recipientMessageId"];
                         const receivedId = received["messageId"];
@@ -1015,7 +1018,8 @@ describe("subagent session origin", () => {
                     expect(announce).toBeGreaterThanOrEqual(0);
                     expect(childOutput).toBeGreaterThan(announce);
                     const messages = updates.filter(n => (n["update"] as Record<string, unknown>)["sessionUpdate"] === "session_message");
-                    const outgoing = messages.find(n => n["sessionId"] === childId)?.["update"] as Record<string, unknown> | undefined;
+                    const outgoing = messages.find(n => n["sessionId"] === childId &&
+                        (n["update"] as Record<string, unknown>)["senderSessionId"] === childId)?.["update"] as Record<string, unknown> | undefined;
                     const incoming = messages.filter(n => n["sessionId"] === sessionId &&
                         (n["update"] as Record<string, unknown>)["senderSessionId"] === childId)
                         .map(n => n["update"] as Record<string, unknown>);
@@ -1023,7 +1027,8 @@ describe("subagent session origin", () => {
                     expect(incoming).not.toHaveLength(0);
                     const received = Object.assign({}, ...incoming);
                     expect(received["senderMessageId"]).toBe(outgoing?.["messageId"]);
-                    const linkedOutgoing = Object.assign({}, ...messages.filter(n => n["sessionId"] === childId).map(n => n["update"]));
+                    const linkedOutgoing = Object.assign({}, ...messages.filter(n => n["sessionId"] === childId &&
+                        (n["update"] as Record<string, unknown>)["messageId"] === outgoing?.["messageId"]).map(n => n["update"]));
                     expect(linkedOutgoing["recipientMessageId"]).toBe(received["messageId"]);
                 }
             } else {

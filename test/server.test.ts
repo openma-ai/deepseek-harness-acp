@@ -60,6 +60,6 @@ describe('ACP server plugin', () => {
         await ctx.plugin(serverPlugin)
 
         expect(ctx.get('acpServer')).toBe(first)
-        await ctx.root.fiber.dispose()
+        await ctx.fiber.dispose()
     })
 })
