@@ -165,7 +165,11 @@ describe("ACP package manifest", () => {
             // integrity is what makes that fetch safe.
             expect(record.integrity).toMatch(/^sha(512|384|256)-/);
         }
-        expect(external["@deepseek-ai/libreoffice-kit-wasm"]).toBeDefined();
+        expect(
+            external["@deepseek-ai/libreoffice-kit-linux-x64-glibc"]
+            ?? external["@deepseek-ai/libreoffice-kit-wasm"],
+        ).toBeDefined();
+        expect(external["@deepseek-ai/libreoffice-kit-darwin-arm64"]).toBeDefined();
         expect(external["sherpa-onnx-linux-x64"]).toBeDefined();
         // The shell must not carry them: they are resolved on the standalone
         // runtime acquisition path instead.

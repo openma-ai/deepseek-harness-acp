@@ -23,6 +23,20 @@ import * as mcpClient from "@deepseek-ai/dsh-mcp-client";
 
 import type { BridgeHarness } from "./index.ts";
 
+interface SessionPluginRecords {
+    appendPluginRecord?: BridgeHarness["appendPluginRecord"];
+    pluginRecordOf?: BridgeHarness["pluginRecordOf"];
+}
+
+// Plugin records moved from `@deepseek-ai/dsh-session` to
+// `@deepseek-ai/dsh-session-store` in dsh 0.3.0-rc.2. `appendPluginRecord` checks
+// private-field brand identity on the live `Session` instance, so it must come
+// from the same ESM module graph that instantiated the store (not `createRequire`).
+const SESSION_STORE_SPECIFIER: string = "@deepseek-ai/dsh-session-store";
+const sessionStoreModule = await (import(SESSION_STORE_SPECIFIER) as Promise<SessionPluginRecords>).catch(
+    () => undefined,
+);
+
 export function selfHarness(): BridgeHarness {
     // rc builds shipped `installModelSelection` under a mangled name for a
     // while; accept either so bundle mounts work across host versions.
@@ -31,12 +45,13 @@ export function selfHarness(): BridgeHarness {
         ln?: BridgeHarness["installModelSelection"];
     };
     const installModelSelection = agents.installModelSelection ?? agents.ln;
-    // Plugin records are a newer session feature; a host without them keeps
-    // additionalDirectories live-only instead of failing to load the bridge.
-    const sessionRecords = sessionModule as unknown as {
-        appendPluginRecord?: BridgeHarness["appendPluginRecord"];
-        pluginRecordOf?: BridgeHarness["pluginRecordOf"];
-    };
+    // Check both `@deepseek-ai/dsh-session` (pre-0.3.0-rc.2) and
+    // `@deepseek-ai/dsh-session-store` (0.3.0-rc.2+) so hosts before and after
+    // the split persist additionalDirectories cleanly, while hosts without
+    // plugin records keep them live-only.
+    const sessionRecords = sessionModule as unknown as SessionPluginRecords;
+    const appendPluginRecord = sessionRecords.appendPluginRecord ?? sessionStoreModule?.appendPluginRecord;
+    const pluginRecordOf = sessionRecords.pluginRecordOf ?? sessionStoreModule?.pluginRecordOf;
     return {
         createUserMessage,
         errorChain,
@@ -46,11 +61,7 @@ export function selfHarness(): BridgeHarness {
         sandboxModes: SANDBOX_MODES,
         ...(installModelSelection !== undefined ? { installModelSelection } : {}),
         mcpClient: mcpClient as unknown as NonNullable<BridgeHarness["mcpClient"]>,
-        ...(sessionRecords.appendPluginRecord !== undefined
-            ? { appendPluginRecord: sessionRecords.appendPluginRecord }
-            : {}),
-        ...(sessionRecords.pluginRecordOf !== undefined
-            ? { pluginRecordOf: sessionRecords.pluginRecordOf }
-            : {}),
+        ...(appendPluginRecord !== undefined ? { appendPluginRecord } : {}),
+        ...(pluginRecordOf !== undefined ? { pluginRecordOf } : {}),
     };
 }

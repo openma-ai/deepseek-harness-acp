@@ -79,6 +79,8 @@ describe('profile bridge transport', () => {
             harness: {
                 createUserMessage: expect.any(Function),
                 sessionId: expect.any(Function),
+                appendPluginRecord: expect.any(Function),
+                pluginRecordOf: expect.any(Function),
             },
             stream: {
                 readable: expect.any(ReadableStream),

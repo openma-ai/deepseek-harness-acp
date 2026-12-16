@@ -230,9 +230,13 @@ try {
         assert.match(stderr, /bundled standalone runtime|standalone runtime:/);
         assert.equal(cacheMarker(coldCache).length, 1);
         const tree = join(coldCache, cacheMarker(coldCache)[0]);
-        const office = process.platform === "linux"
-            ? "@deepseek-ai/libreoffice-kit-wasm"
-            : `@deepseek-ai/libreoffice-kit-${process.platform}-${process.arch}`;
+        const runtimeMeta = JSON.parse(readFileSync(join(installedShell, "vendor/runtime.json"), "utf8"));
+        const office = Object.entries(runtimeMeta.externalPackages ?? {}).find(([name, pkg]) =>
+            name.startsWith("@deepseek-ai/libreoffice-kit-")
+            && (!pkg.os || pkg.os.includes(process.platform))
+            && (!pkg.cpu || pkg.cpu.includes(process.arch)),
+        )?.[0];
+        assert(office, `missing matching @deepseek-ai/libreoffice-kit-* package for ${process.platform}-${process.arch}`);
         assert(existsSync(join(tree, "node_modules", office, "package.json")), `native ${office} not installed into runtime cache`);
         assert.equal(nativesIn(installedShell).length, 0, "natives leaked into the shell install");
         return `cached ${cacheMarker(coldCache)[0]}, native ${office}`;
