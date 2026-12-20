@@ -123,6 +123,25 @@ try {
     await request("session/close", { sessionId: session.sessionId });
     const resumed = await request("session/resume", { sessionId: session.sessionId, cwd: root, mcpServers: [] });
     assert.equal(resumed.modes.currentModeId, "read-only");
+    // Issue #89: closing client stdin must terminate `dsh --profile acp` cleanly
+    // instead of leaving an orphan host process running.
+    const exited = new Promise((resolve, reject) => {
+        if (child.exitCode !== null || child.signalCode !== null) {
+            resolve({ code: child.exitCode, signal: child.signalCode });
+            return;
+        }
+        const timer = setTimeout(() => {
+            reject(new Error("dsh --profile acp did not exit within 10s after stdin closed"));
+        }, 10_000);
+        child.once("exit", (code, signal) => {
+            clearTimeout(timer);
+            resolve({ code, signal });
+        });
+    });
+    child.stdin.end();
+    const { code, signal } = await exited;
+    assert.equal(signal, null, `expected clean exit after stdin EOF, got signal ${signal}`);
+    assert.equal(code, 0, `expected exit code 0 after stdin EOF, got ${code}`);
     console.log("PROFILE_SMOKE_OK");
 } finally {
     if (child && child.exitCode === null && child.signalCode === null) {

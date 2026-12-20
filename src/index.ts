@@ -139,22 +139,32 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
     }
 
     let disposing = false;
+    let exited = false;
     const shutdown = (code: number): void => {
         if (disposing) return;
         disposing = true;
+        const exitOnce = (): void => {
+            if (exited) return;
+            exited = true;
+            clearTimeout(forceExit);
+            process.exit(code);
+        };
+        const forceExit = setTimeout(exitOnce, 5_000);
+        forceExit.unref?.();
         void ctx.fiber
             .dispose()
             .catch((error: unknown) => {
                 logError(`teardown failed: ${String(error)}`);
             })
-            .finally(() => {
-                process.exit(code);
-            });
+            .finally(exitOnce);
     };
 
     // The ACP client owns process lifetime: EOF on stdin ends the server.
     process.stdin.on("end", () => shutdown(0));
     process.stdin.on("close", () => shutdown(0));
+    if (process.stdin.readableEnded || process.stdin.destroyed) {
+        shutdown(0);
+    }
     process.on("SIGINT", () => shutdown(130));
     process.on("SIGTERM", () => shutdown(143));
 }
