@@ -21,6 +21,7 @@ import { Readable, Writable } from "node:stream";
 import * as bridge from "./bridge/index.ts";
 import { selfHarness } from "./bridge/self-harness.ts";
 import type { AcpBridgeConfig } from "./bridge/index.ts";
+import { bindStdioShutdown } from "./stdio-shutdown.ts";
 import type { AcpServer } from "./server.ts";
 
 export const name = "acp-bridge";
@@ -38,6 +39,7 @@ export function nodeAcpStream(input: Readable, output: Writable): Stream {
 }
 
 export function apply(ctx: Context, config: Config = {}): unknown {
+    bindStdioShutdown(ctx, { label: "acp-bridge.stdin" });
     const stream = nodeAcpStream(process.stdin, process.stdout);
     const server = ctx.get("acpServer") as AcpServer | undefined;
     if (server !== undefined) return server.connect(stream);

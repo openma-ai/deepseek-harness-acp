@@ -45,8 +45,11 @@ describe("standalone and plugin entrypoint boundary", () => {
 
     it("keeps transport ownership outside the embeddable plugin", () => {
         const plugin = source("plugin.ts");
-        expect(plugin).not.toMatch(/process\.(stdin|stdout)/);
+        const server = source("server.ts");
+        expect(plugin).not.toMatch(/process\.(stdin|stdout|exit)/);
         expect(plugin).not.toMatch(/nodeAcpStream/);
-        expect(plugin).not.toMatch(/from "\.\/stdio\.ts"/);
+        expect(plugin).not.toMatch(/from "\.\/stdio(?:-shutdown)?\.ts"/);
+        expect(server).not.toMatch(/process\.(stdin|stdout|exit)/);
+        expect(server).not.toMatch(/from "\.\/stdio(?:-shutdown)?\.ts"/);
     });
 });
