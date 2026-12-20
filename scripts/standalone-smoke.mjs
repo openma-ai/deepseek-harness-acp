@@ -189,10 +189,12 @@ try {
     assert.equal(readFileSync(join(cache, runtimes[0], ".dsh-acp-runtime"), "utf8").trim(), metadata.dsh);
 
     // The native packages are resolved by the launcher now, for this platform only.
-    const officePackage = process.platform === "linux"
-        ? "@deepseek-ai/libreoffice-kit-wasm"
-        : `@deepseek-ai/libreoffice-kit-${process.platform}-${process.arch}`;
-    assert(metadata.externalPackages[officePackage], `missing ${officePackage} from runtime metadata`);
+    const officePackage = Object.entries(metadata.externalPackages ?? {}).find(([name, pkg]) =>
+        name.startsWith("@deepseek-ai/libreoffice-kit-")
+        && (!pkg.os || pkg.os.includes(process.platform))
+        && (!pkg.cpu || pkg.cpu.includes(process.arch)),
+    )?.[0];
+    assert(officePackage, `missing matching @deepseek-ai/libreoffice-kit-* package for ${process.platform}-${process.arch}`);
     assert(existsSync(join(cache, runtimes[0], "node_modules", officePackage, "package.json")),
         `the runtime did not install ${officePackage}`);
     // The shell itself stays slim: no native package is installed next to it.

@@ -60,6 +60,9 @@
 # shell-env, sandbox, approval, the dynamic Cordis runner the cordis preset
 # injects) stay on the host and serve every preset.
 
+- id: tool-plugin-manager
+  disabled: true
+
 - id: tool-bash
   disabled: true
 
@@ -82,6 +85,9 @@
   disabled: true
 
 - id: tool-skill
+  disabled: true
+
+- id: command-goal
   disabled: true
 
 - id: tool-goal
@@ -112,6 +118,9 @@
   disabled: true
 
 - id: workflow-worker-thread
+  disabled: true
+
+- id: workflow-ptc
   disabled: true
 
 - id: tool-workflow

@@ -296,6 +296,7 @@ export interface HarnessKit {
     cordis: typeof import("@deepseek-ai/cordis");
     llm: typeof import("@deepseek-ai/dsh-llm");
     session: typeof import("@deepseek-ai/dsh-session");
+    sessionStore?: typeof import("@deepseek-ai/dsh-session-store");
     sessionTitle: typeof import("@deepseek-ai/dsh-session-title");
     sandboxPolicy: typeof import("@deepseek-ai/dsh-sandbox-policy");
     /** Plugin modules keyed by short name; passed to `ctx.plugin` as-is or via `.default`. */
@@ -314,11 +315,6 @@ export const PLUGIN_SPECIFIERS = {
     agentLoop: "@deepseek-ai/dsh-agent-loop",
     llmRetry: "@deepseek-ai/dsh-llm-retry",
     jobs: "@deepseek-ai/dsh-jobs-local",
-    invariants: "@deepseek-ai/dsh-invariants",
-    sessionInvariant: "@deepseek-ai/dsh-session/invariant",
-    agentInvariant: "@deepseek-ai/dsh-agent/invariant",
-    scopeInvariant: "@deepseek-ai/dsh-scope/invariant",
-    agentLoopInvariant: "@deepseek-ai/dsh-agent-loop/invariant",
     homePaths: "@deepseek-ai/dsh-home-paths",
     bashEnv: "@deepseek-ai/dsh-shell-env",
     toolBash: "@deepseek-ai/dsh-tool-bash",
@@ -341,6 +337,12 @@ export const PLUGIN_SPECIFIERS = {
 
 /** Optional host modules: mounted when the installation provides them. */
 export const OPTIONAL_PLUGIN_SPECIFIERS = {
+    sessionStoreModule: "@deepseek-ai/dsh-session-store",
+    invariants: "@deepseek-ai/dsh-invariants",
+    sessionInvariant: "@deepseek-ai/dsh-session/invariant",
+    agentInvariant: "@deepseek-ai/dsh-agent/invariant",
+    scopeInvariant: "@deepseek-ai/dsh-scope/invariant",
+    agentLoopInvariant: "@deepseek-ai/dsh-agent-loop/invariant",
     credentials: "@deepseek-ai/dsh-credentials-local",
     credentialsSeam: "@deepseek-ai/dsh-credentials",
     mcpClient: "@deepseek-ai/dsh-mcp-client",
@@ -375,6 +377,9 @@ export async function loadKit(host: HarnessHost): Promise<HarnessKit> {
         cordis: cordis as unknown as HarnessKit["cordis"],
         llm: plugins["llmRuntime"] as unknown as HarnessKit["llm"],
         session: plugins["sessionStore"] as unknown as HarnessKit["session"],
+        ...(plugins["sessionStoreModule"] !== undefined
+            ? { sessionStore: plugins["sessionStoreModule"] as unknown as NonNullable<HarnessKit["sessionStore"]> }
+            : {}),
         sessionTitle: plugins["sessionTitle"] as unknown as HarnessKit["sessionTitle"],
         sandboxPolicy: plugins["sandboxPolicy"] as unknown as HarnessKit["sandboxPolicy"],
         plugins,

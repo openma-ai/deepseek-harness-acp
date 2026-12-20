@@ -432,4 +432,51 @@ describe("ACP user-question elicitation", () => {
             await fiber.dispose();
         }
     });
+
+    it("resolves Cordis root across both 4.2 Symbol.for('cordis.root') and 4.1 .root", async () => {
+        const cordisRoot = Symbol.for("cordis.root");
+        let disposed42 = false;
+        let handler42: ((req: unknown) => Promise<unknown>) | undefined;
+        const root42 = {
+            on(_event: string, listener: (req: unknown) => Promise<unknown>) {
+                handler42 = listener;
+                return () => { disposed42 = true; };
+            },
+        };
+        const ctx42 = {
+            [cordisRoot]: root42,
+            get root(): never {
+                throw new Error('cannot get property "root" without inject');
+            },
+        };
+        const dispose42 = subject.installAcpUserQuestionProvider!({ ctx: ctx42 } as never, {
+            formSupported: () => true,
+            sessionIdForRequest: () => "s42",
+            create: async () => ({ action: "accept", content: { question_0: "ok-42" } }),
+        });
+        await expect(handler42!({ questions: [{ id: "q", question: "Hi?" }] })).resolves.toEqual({
+            answers: [{ id: "q", selected: [], custom: "ok-42" }],
+        });
+        dispose42();
+        expect(disposed42).toBe(true);
+
+        let disposed41 = false;
+        let handler41: ((req: unknown) => Promise<unknown>) | undefined;
+        const root41 = {
+            on(_event: string, listener: (req: unknown) => Promise<unknown>) {
+                handler41 = listener;
+                return () => { disposed41 = true; };
+            },
+        };
+        const dispose41 = subject.installAcpUserQuestionProvider!({ ctx: { root: root41 } } as never, {
+            formSupported: () => true,
+            sessionIdForRequest: () => "s41",
+            create: async () => ({ action: "accept", content: { question_0: "ok-41" } }),
+        });
+        await expect(handler41!({ questions: [{ id: "q", question: "Hi?" }] })).resolves.toEqual({
+            answers: [{ id: "q", selected: [], custom: "ok-41" }],
+        });
+        dispose41();
+        expect(disposed41).toBe(true);
+    });
 });

@@ -50,7 +50,7 @@ function applySpine(ctx: Context, kit: HarnessKit, settings: Settings): void {
 
     anyCtx.plugin(pluginOf(p["timer"]!));
     anyCtx.plugin(pluginOf(p["llmRuntime"]!));
-    anyCtx.plugin(pluginOf(p["sessionStore"]!));
+    anyCtx.plugin(pluginOf(p["sessionStoreModule"] ?? p["sessionStore"]!));
     anyCtx.plugin(pluginOf(p["sessionTitle"]!), SESSION_TITLE_CONFIG);
     anyCtx.plugin(pluginOf(p["systemPrompt"]!), {
         includeHarnessIdentity: true,
@@ -61,11 +61,11 @@ function applySpine(ctx: Context, kit: HarnessKit, settings: Settings): void {
     anyCtx.plugin(pluginOf(p["agents"]!));
     anyCtx.plugin(p["llmRetry"]!);
     anyCtx.plugin(pluginOf(p["jobs"]!), {});
-    anyCtx.plugin(pluginOf(p["invariants"]!), {});
-    anyCtx.plugin(p["sessionInvariant"]!);
-    anyCtx.plugin(p["agentInvariant"]!);
-    anyCtx.plugin(p["scopeInvariant"]!);
-    anyCtx.plugin(p["agentLoopInvariant"]!);
+    if (p["invariants"] !== undefined) anyCtx.plugin(pluginOf(p["invariants"]), {});
+    if (p["sessionInvariant"] !== undefined) anyCtx.plugin(p["sessionInvariant"]);
+    if (p["agentInvariant"] !== undefined) anyCtx.plugin(p["agentInvariant"]);
+    if (p["scopeInvariant"] !== undefined) anyCtx.plugin(p["scopeInvariant"]);
+    if (p["agentLoopInvariant"] !== undefined) anyCtx.plugin(p["agentLoopInvariant"]);
     anyCtx.plugin(p["bashEnv"]!, dshHome !== undefined ? { dshHome } : {});
     anyCtx.plugin(p["toolBash"]!, {});
     anyCtx.plugin(p["workspaceContext"]!, { maxBytes: 65_536 });
@@ -91,6 +91,10 @@ export async function apply(ctx: Context, config: AppConfig): Promise<void> {
         ln?: BridgeHarness["installModelSelection"];
     };
     const installModelSelection = agentsModule.installModelSelection ?? agentsModule.ln;
+    const sessionRecords = (kit.sessionStore ?? kit.session) as unknown as {
+        appendPluginRecord?: BridgeHarness["appendPluginRecord"];
+        pluginRecordOf?: BridgeHarness["pluginRecordOf"];
+    };
     const harness: BridgeHarness = {
         createUserMessage: kit.llm.createUserMessage,
         errorChain: kit.llm.errorChain,
@@ -102,18 +106,11 @@ export async function apply(ctx: Context, config: AppConfig): Promise<void> {
         ...(p["mcpClient"] !== undefined
             ? { mcpClient: p["mcpClient"] as unknown as NonNullable<BridgeHarness["mcpClient"]> }
             : {}),
-        ...(kit.session.appendPluginRecord !== undefined
-            ? {
-                  appendPluginRecord: kit.session
-                      .appendPluginRecord as unknown as NonNullable<BridgeHarness["appendPluginRecord"]>,
-              }
+        ...(sessionRecords.appendPluginRecord !== undefined
+            ? { appendPluginRecord: sessionRecords.appendPluginRecord }
             : {}),
-        ...(kit.session.pluginRecordOf !== undefined
-            ? {
-                  pluginRecordOf: kit.session.pluginRecordOf as unknown as NonNullable<
-                      BridgeHarness["pluginRecordOf"]
-                  >,
-              }
+        ...(sessionRecords.pluginRecordOf !== undefined
+            ? { pluginRecordOf: sessionRecords.pluginRecordOf }
             : {}),
     };
 

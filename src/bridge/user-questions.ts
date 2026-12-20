@@ -263,6 +263,20 @@ interface AcpUserQuestionRouter {
     disposeProvider: () => void;
 }
 
+const CORDIS_ROOT = Symbol.for("cordis.root");
+
+/**
+ * Resolve the root Cordis context across Cordis generations:
+ * - Cordis 4.2+ stores it under `Context.root` (`Symbol.for("cordis.root")`)
+ *   and throws if `.root` is accessed as a string property without inject.
+ * - Cordis 4.1 exposes it as `.root`.
+ */
+function rootContextOf(ctx: Context): Context {
+    const symbolRoot = (ctx as unknown as Record<symbol, unknown>)[CORDIS_ROOT];
+    if (symbolRoot !== undefined && symbolRoot !== null) return symbolRoot as Context;
+    return (ctx as unknown as { root: Context }).root;
+}
+
 const ROUTERS_KEY = Symbol.for("@openma/deepseek-harness-acp/user-question-routers");
 const routers = ((globalThis as Record<PropertyKey, unknown>)[ROUTERS_KEY] ??=
     new WeakMap<object, AcpUserQuestionRouter>()) as WeakMap<object, AcpUserQuestionRouter>;
@@ -320,7 +334,7 @@ export function installAcpUserQuestionProvider(
         };
         const disposeProvider = typeof legacy.registerProvider === "function"
             ? routeLegacyQuestions(service, ask) ?? legacy.registerProvider({ ask })
-            : (service as unknown as { ctx: Context }).ctx.root.on("user-questions/request", ask, { prepend: true });
+            : rootContextOf((service as unknown as { ctx: Context }).ctx).on("user-questions/request", ask, { prepend: true });
         router = { routes, disposeProvider };
         routers.set(owner, router);
     }
