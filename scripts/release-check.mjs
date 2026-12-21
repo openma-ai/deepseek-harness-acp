@@ -33,7 +33,9 @@ import { pathToFileURL } from "node:url";
 
 const VERSION_RE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*))?$/;
 const VERSION_SOURCE = String.raw`\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?`;
-const SQUASH_PR = /\(#(\d+)\)/g;
+// GitHub appends ` (#N)` to the end of a squash-merged PR's commit subject;
+// earlier `(#M)` tokens in the subject are issue references, not PRs.
+const SQUASH_PR = /\(#(\d+)\)\s*$/;
 const MERGE_PR = /^Merge pull request #(\d+)\b/;
 
 export function classifyBump(from, to) {
@@ -77,10 +79,12 @@ export function extractPullRequests(subjects) {
     };
     for (const subject of subjects) {
         const merge = MERGE_PR.exec(subject);
-        if (merge?.[1]) add(merge[1]);
-        for (const match of subject.matchAll(SQUASH_PR)) {
-            if (match[1]) add(match[1]);
+        if (merge?.[1]) {
+            add(merge[1]);
+            continue;
         }
+        const squash = SQUASH_PR.exec(subject);
+        if (squash?.[1]) add(squash[1]);
     }
     return numbers.sort((left, right) => left - right);
 }

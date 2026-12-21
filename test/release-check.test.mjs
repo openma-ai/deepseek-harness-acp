@@ -38,15 +38,17 @@ describe("release check parsing", () => {
         expect(classifyBump("0.4", "0.4.1").reason).toMatch(/major\.minor\.patch/);
     });
 
-    it("reads squash subjects and merge commits without treating #100 as #10", () => {
+    it("reads squash subjects and merge commits without treating #100 as #10 or issue refs as PRs", () => {
         expect(extractPullRequests([
             "Merge pull request #30 from openma-ai/fix/dsh-0.1.7-permission",
             "fix: support dsh 0.1.7 and stream live tool output",
             "release: v0.4.34",
             "feat: one (#32)",
             "feat: again (#32)",
-            "chore: see (#10) and (#100)",
-        ])).toEqual([10, 30, 32, 100]);
+            "fix(stdio): exit host cleanly (#89) (#91)",
+            "chore: first (#10)",
+            "chore: hundredth (#100)",
+        ])).toEqual([10, 30, 32, 91, 100]);
         expect(mentionsPullRequest("see #100 and /pull/100", 10)).toBe(false);
         expect(mentionsPullRequest("see #10", 1)).toBe(false);
         expect(mentionsPullRequest("landed in #32", 32)).toBe(true);
