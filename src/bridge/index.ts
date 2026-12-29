@@ -2998,21 +2998,65 @@ export async function apply(ctx: Context, config: AcpBridgeConfig = {}): Promise
                 const sessionId = SessionId(randomUUID());
                 let handle: Awaited<ReturnType<typeof agents.create>>;
                 try {
-                    handle = await agents.create({
-                        sessionId,
-                        meta: {
-                            cwd: params.cwd,
-                            parentSession: SessionId(params.sessionId),
-                            isSeeded: true,
-                            ...(presetId !== undefined ? { agentPreset: presetId } : {}),
-                        },
-                        inheritedEventCount: seeded.inherited,
-                        seed: seeded.seed,
+                    const meta = {
+                        cwd: params.cwd,
+                        parentSession: SessionId(params.sessionId),
+                        isSeeded: true,
+                        ...(presetId !== undefined ? { agentPreset: presetId } : {}),
+                    };
+                    const setup = presetSetup(presets, presetId);
+                    const startOptions = {
                         agentOptions: agentOptionsFor(model, provider),
-                        ...(presetSetup(presets, presetId) !== undefined
-                            ? { setup: presetSetup(presets, presetId) }
-                            : {}),
-                    } as Parameters<typeof agents.create>[0]);
+                        ...(setup !== undefined ? { setup } : {}),
+                    };
+                    try {
+                        handle = await agents.create({
+                            sessionId,
+                            meta,
+                            inheritedEventCount: seeded.inherited,
+                            seed: seeded.seed,
+                            ...startOptions,
+                        } as Parameters<typeof agents.create>[0]);
+                    } catch (error: unknown) {
+                        // Older hosts also expose createFromData, with a different contract.
+                        // Newer hosts reject seeded create() before any side effects; only
+                        // that rejection switches to importing the already prepared fork seed.
+                        const rejected = error as { code?: unknown; message?: unknown } | null;
+                        if (
+                            rejected === null ||
+                            typeof rejected !== "object" ||
+                            rejected.code !== "AGENT_INVALID_OPTIONS" ||
+                            typeof rejected.message !== "string" ||
+                            !rejected.message.includes("ctx.agents.createFromData()")
+                        ) {
+                            throw error;
+                        }
+                        const sessionData = ctx.get("sessionData") as {
+                            create(
+                                id: typeof sessionId,
+                                meta: Record<string, unknown>,
+                                options: { seed: SessionEvent[]; inheritedEventCount: typeof seeded.inherited },
+                            ): Promise<unknown>;
+                        } | undefined;
+                        const dataAgents = agents as unknown as {
+                            createFromData?: (data: unknown, options: typeof startOptions) => Promise<typeof handle>;
+                        };
+                        if (
+                            sessionData === undefined ||
+                            typeof sessionData.create !== "function" ||
+                            typeof dataAgents.createFromData !== "function"
+                        ) {
+                            throw error;
+                        }
+                        // Import our prepared seed so inclusive forks retain the modified
+                        // final message and forks of stored sessions keep the same history.
+                        const data = await sessionData.create(sessionId, meta, {
+                            seed: seeded.seed,
+                            inheritedEventCount: seeded.inherited,
+                        });
+                        // Ownership of data transfers to createFromData, including on failure.
+                        handle = await dataAgents.createFromData(data, startOptions);
+                    }
                 } catch (error: unknown) {
                     throw internalError(`cannot fork session ${params.sessionId}: ${errorChain(error)}`);
                 }
